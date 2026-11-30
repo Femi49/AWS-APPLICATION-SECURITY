@@ -284,12 +284,40 @@ I also used AWS CloudShell to retrieve WAF log data for further review. The inte
 
 When publishing log samples, remove or mask account-specific identifiers, public IP addresses where appropriate, session values, cookies, tokens and any other sensitive data.
 
-## 10. Security Validation
+## 10. Security Validation (Observed Results)
 
-The project used the following validation areas to check that the controls behaved as expected. The final GitHub evidence should show the actual result observed for each test.
+All tests were run against my own deployment at the ALB DNS name. Test date: 27 November 2026.
 
-### 10.1 Legitimate application traffic
+### 10.1 Legitimate traffic
+The Juice Shop storefront loaded through the ALB and product pages rendered normally
+(evidence/sqladminchallenge_solved.png shows the app serving content through the ALB DNS name).
+The WAF dashboard recorded 243 allowed requests out of 251 in the review window.
 
+### 10.2 SQL injection: before and after
+**Before WAF managed rules:** I entered `' OR 1=1 --` in the login email field. The login
+succeeded and Juice Shop reported "Login Admin" solved (evidence/SQLATTACK.png and
+evidence/sqladminchallenge_solved.png).
+
+**After enabling managed rules:** The same payload returned `403 Forbidden` and the login
+failed (evidence/afterenablingWAFRULES.png). 
+
+**Result:** The WAF blocked this payload.
+<img width="1530" height="817" alt="sqladminchallenge_solved" src="https://github.com/user-attachments/assets/5c18d0c7-95b7-4b7f-88ba-27ce5f9cd606" />
+<img width="1535" height="738" alt="afterenablingWAFRULES" src="https://github.com/user-attachments/assets/9ae1717f-d43f-4129-98a4-e487a9e71341" />
+
+
+### 10.3 Cross-site scripting
+I entered `<img src="invalid.jpg" onerror="alert('XSS')">` in the search bar. The alert
+executed (evidence/cross_sitecheck.png). [State whether this was before or after the rules were enabled.]
+
+Juice Shop's search is a client-side route (`/#/search?q=...`). Browsers do not send the
+URL fragment to the server, so the WAF did not see the payload at all. [Confirm by checking
+the logs for any request containing the payload; if none, say so.] This shows a real limitation
+of edge filtering: This emphasis on defence-in-depth. XSS in client-side code that needs fixes in the app not just a WAF.
+
+### 10.4 Direct access restriction
+[Add the test: attempt `http://<EC2 public IP>:3000` from your machine, record that it times
+out, and add a screenshot. This is the one test with no evidence yet.]
 **Procedure:** Open the ALB DNS name in a browser and navigate through the Juice Shop interface.
 
 **Expected behaviour:**
@@ -298,26 +326,6 @@ The project used the following validation areas to check that the controls behav
 - The ALB forwards traffic to the registered EC2 target.
 
 **Evidence to include:** Browser screenshot, ALB target health and relevant WAF sampled requests or log entries.
-
-### 10.2 SQL injection rule inspection
-
-**Procedure:** Use controlled test requests against this project's own Juice Shop deployment to check the SQL Database managed rule group. Begin with Count mode where appropriate.
-
-**Expected behaviour:**
-- WAF evaluates the request.
-- A matching managed rule is visible in sampled requests or logs.
-- The recorded action reflects the configured rule mode.
-
-After reviewing the match, the rule can be changed to blocking behaviour and tested again.
-
-### 10.3 Cross-site scripting rule inspection
-
-**Procedure:** Use controlled test requests against the lab deployment to review the Core Rule Set's XSS inspection.
-
-**Expected behaviour:**
-- WAF evaluates the request.
-- The relevant rule match is visible in the WAF evidence.
-- The request is blocked when the applicable rule is configured to block.
 
 ### 10.4 Direct access restriction
 
