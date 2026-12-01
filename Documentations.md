@@ -268,21 +268,43 @@ aws-waf-logs-juiceshop
 
 The log group was configured with a short retention period to limit storage costs.
 
-The fields of interest during analysis include:
+### 9.1 Log destinations
+WAF logs go to the CloudWatch log group `aws-waf-logs-juiceshop`. Log events were visible
+in the stream `us-east-1_JuiceShop-Web-Protection_0` (evidence/logevents.png).
 
-| Field | Why it matters |
-|---|---|
-| Timestamp | Establishes when the request occurred |
-| Source IP | Identifies the request source recorded by WAF |
-| URI | Shows the requested application path |
-| HTTP method | Shows whether the request used GET, POST, PUT, etc. |
-| Action | Shows whether WAF allowed, blocked or counted the request |
-| Rule ID / rule group | Identifies the rule responsible for a match |
-| Country | Provides geographic context where available |
+For longer-term retention I created the S3 bucket `cloudstart-waf-log-exports-73921` and
+attached a bucket policy allowing the CloudWatch Logs service to call `s3:GetBucketAcl` and
+`s3:PutObject`. The policy is scoped with `aws:SourceAccount` and `aws:SourceArn` conditions
+and requires `bucket-owner-full-control`, so only my account's log groups can write to it
+(evidence/addingpolicytoenablecloudwatchexport.png).
+
+<img width="1535" height="656" alt="WSWAFDASHBOARD" src="https://github.com/user-attachments/assets/b0e247e2-be37-4ec7-8e17-ab9dabfe23f2" />
+
+
+### 9.2 Queries used for Log Retrieval
+
+The fields of interest during analysis include:
 
 I also used AWS CloudShell to retrieve WAF log data for further review. The intention was to retain the records and analyse the requests rather than relying only on the WAF console's sampled requests view.
 
-When publishing log samples, remove or mask account-specific identifiers, public IP addresses where appropriate, session values, cookies, tokens and any other sensitive data.
+### Checking Log Streams
+```
+aws logs describe-log-streams \
+  --log-group-name "aws-waf-logs-juiceshop" \
+  --region "us-east-1" \
+  --order-by LastEventTime \
+  --descending \
+  --output table
+```
+### Retrieving All Waf Log Events
+```
+aws logs get-log-events \
+  --log-group-name "aws-waf-logs-juiceshop" \
+  --log-stream-name "Y**********" \
+  --region "us-east-1" \
+  --limit 10000 \
+  --output json > waf-logs.json
+```
 
 ## 10. Security Validation (Observed Results)
 
@@ -341,51 +363,25 @@ This test checks the security group reference between `JuiceShop-ALB-SG` and `Ju
 
 ## 11. Findings and Security Considerations
 
-The following points are important when assessing the design. They should be treated as assessment areas, not as claims that a vulnerability was confirmed unless supporting evidence is available.
+| # | Finding | Status | Severity (lab context) | OWASP | Evidence |
+|---|---|---|---|---|---|
+| 1 | SQL injection bypasses admin login | Confirmed | High | A05:2025 Injection | SQLATTACK.png, sqladminchallenge_solved.png |
+| 2 | WAF blocks the same payload at the edge | Control verified | n/a | A03:2021 Injection | afterenablingWAFRULES.png |
+| 3 | Reflected/DOM XSS executes in search | Confirmed | Medium | A05:2025 Injection | cross_sitecheck.png |
+| 4 | WAF cannot see fragment-based payloads | Observed limitation | Medium | A09:2025 | [log check] |
+| 5 | HTTP only, no TLS | Confirmed | Medium | A04:2025 Cryptographic Failures | Browser "Not Secure" label |
+| 6 | App instance in a public subnet | Confirmed (design trade-off) | Medium | A05:2021 Security Misconfiguration | Section 4 |
 
-| Area | Observation / consideration | Recommendation |
-|---|---|---|
-| Intentionally vulnerable application | Juice Shop is designed for security training and contains deliberate vulnerabilities. | Do not use it for production workloads. Restrict access and remove the lab when testing is complete. |
-| Public application subnet | The EC2 instance was placed in a public subnet to avoid the cost of a NAT Gateway. | For production, move the application instance to a private subnet and design controlled outbound access. |
-| Application ingress | The EC2 security group references the ALB security group for TCP 3000. | Retain this least-privilege relationship and periodically review security group rules. |
-| Temporary administration access | SSH was included as temporary setup access. | Remove the SSH inbound rule after administration is complete. Prefer managed access methods where practical. |
-| Web request inspection | AWS WAF managed rules inspect requests at the ALB. | Review rule matches, false positives and actions; keep rule configuration evidence. |
-| Security monitoring | WAF logging provides records for investigation. | Maintain an appropriate retention period and review logs for suspicious patterns. |
-| Transport security | The lab listener was configured for HTTP on port 80. | Use HTTPS with an appropriate certificate for a production-facing application. |
 
 The severity of any finding should be assigned based on the actual configuration, exposure and evidence. Do not label an issue as confirmed solely because it appears in a generic assessment checklist.
 
 ## 12. Cost Management
 
-Cost was a consideration throughout the build. The initial plan used a small EC2 instance and avoided a NAT Gateway. However, the ALB, WAF, public IPv4 addresses, EC2 runtime, EBS storage and log ingestion can all contribute to charges.
+Cost was a consideration throughout the build. The initial plan used a medium EC2 instance and avoided a NAT Gateway. However, the ALB, WAF, public IPv4 addresses, EC2 runtime, EBS storage and log ingestion can all contribute to charges.
 
 During the project, the AWS WAF estimated cost displayed in the console reached approximately **US$16**. This is an estimate shown during configuration, not a final statement of the total amount billed.
 
-A budget notification is not a hard spending cap. Actual charges should be checked in AWS Billing and Cost Explorer.
-
-Before deleting the environment, collect the screenshots and logs needed for the portfolio. Then remove the resources that are no longer required and check for any remaining billable items, including public IPv4 addresses, Elastic IPs, EBS volumes and snapshots.
-
-## 13. Cleanup
-
-After completing validation and saving the required evidence, remove the lab resources to avoid unnecessary ongoing charges.
-
-A sensible cleanup order is:
-
-1. Disassociate and delete the AWS WAF Web ACL when it is no longer needed.
-2. Delete the Application Load Balancer.
-3. Delete the target group.
-4. Terminate the EC2 instance.
-5. Check for and remove unused EBS volumes and snapshots.
-6. Delete the WAF log group if the logs have been safely retained elsewhere and are no longer needed.
-7. Delete the custom security groups.
-8. Delete the custom route table after removing its subnet associations.
-9. Detach and delete the Internet Gateway.
-10. Delete the subnets.
-11. Delete the VPC.
-
-Check the AWS console afterwards to confirm that no project resources remain that could continue generating charges. Review Billing and Cost Explorer to verify the final cost.
-
-## 14. Lessons Learned
+## 13. Lessons Learned
 
 This project gave me practical experience with several parts of AWS cloud security:
 
@@ -400,7 +396,7 @@ This project gave me practical experience with several parts of AWS cloud securi
 
 One of the main design trade-offs was using a public application subnet to avoid NAT Gateway charges. This kept the lab simpler and more cost-conscious, but it is not a substitute for private-subnet architecture in a production environment.
 
-## 15. Repository Evidence
+## 14. Repository Evidence
 
 The following evidence can be added to the repository as it is collected. Update the filenames to match the actual screenshots you upload.
 
@@ -433,7 +429,7 @@ aws-juice-shop-waf/
 
 Only include screenshots and findings that you have actually captured or verified. Before uploading, review them for AWS account IDs, credentials, private keys, tokens, cookies, sensitive IP information and other details that should not be public.
 
-## 16. References
+## 15. References
 
 - [AWS WAF Developer Guide](https://docs.aws.amazon.com/waf/latest/developerguide/what-is-aws-waf.html)
 - [AWS WAF logging](https://docs.aws.amazon.com/waf/latest/developerguide/logging.html)
